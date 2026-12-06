@@ -31,6 +31,10 @@ RECOMMENDED_DISABLED = [
     'rsi_obos',                # RSI超买超卖：独立跑 -0.07% · 零件测试从未进 TOP3
     'obv_trend_confirm',       # OBV量价确认：独立跑 -0.09% · 零件测试从未进 TOP3
     'low_vol_consolidation',   # 缩量整理突破：独立跑 -0.17% · 零件测试从未进 TOP3
+    # DM-866：跨期双段体检（2026-12-06，18 只 × 各 1500 根 × 2 段）
+    #   dual_thrust 是 27 个策略里**唯一两段超额都为负**的：最近段 -2.8pp（正超额 39%）、
+    #   早期段 -32.1pp（33%）⇒ 不是某段行情的问题，是策略本身不成立。
+    'dual_thrust',
 ]
 
 # T62：给「建议停用」策略配一句人话原因（前端角标 tooltip 用）。
@@ -40,7 +44,51 @@ DISABLED_REASONS = {
     'rsi_obos': '独立回测年化为负（-0.07%），且从未进过买/卖点零件测试 TOP3',
     'obv_trend_confirm': '独立回测年化为负（-0.09%），且从未进过买/卖点零件测试 TOP3',
     'low_vol_consolidation': '独立回测年化为负（-0.17%），且从未进过买/卖点零件测试 TOP3',
+    # DM-866：唯一「两段都跑不过基准」的策略（不是单段运气差）
+    'dual_thrust': '跨两段各 18 只体检：最近段超额 -2.8pp（正超额 39%）、早期段 -32.1pp（33%），唯一两段皆为负',
 }
+
+
+# ══════════════════════════════════════════════════════════════════
+#  冗余策略族（DM-869 · 组合搜索去重用）
+# ══════════════════════════════════════════════════════════════════
+# 病灶：27 个策略**不是** 27 个独立维度。`_audit/analyze_strategy_overlap.py` 实测
+#   （8 只 × 1500 根，买点+卖点合并后的 Jaccard 中位数）有两对高度重叠：
+#     macd_bottom_reversal ≈ macd_cross  0.841
+#         —— 触发事件本质相同：MACD 柱由负转正 ⟺ DIF 上穿 DEA（hist = dif - dea 的符号变化），
+#            差别只有 macd_cross 的买点多了「成交量 > 近 5 日均量」这道过滤。
+#     atr_breakout ≈ breakout            0.698
+#         —— 同一突破事件，仅阈值改用 ATR；跨期体检 atr_breakout +3.0pp/-5.8pp（符号翻转）
+#            vs breakout +6.8pp/+6.0pp（两段皆正）⇒ 是劣化变体。
+# ⇒ 组合搜索里同时勾这两个 = 同一个零件算两票，只会让搜索空间虚胖 + 多重比较膨胀。
+# 处置：**不隐藏、不删除**（用户仍可单独回测、手动在池里选），只给组合搜索提供去重池。
+REDUNDANT_WITH = {
+    # DM-869 更正：去重要保留「更稳的那个」，不是「名字更基础的那个」。
+    # 跨两段体检（18 只 × 1500 根）：macd_bottom_reversal +35.8/+13.6（两段皆正，stable_good）
+    #   vs macd_cross +21.2/-7.4（早期段符号翻转，unstable）⇒ 代表选前者。
+    'macd_cross': 'macd_bottom_reversal',
+    'atr_breakout': 'breakout',
+}
+
+REDUNDANT_REASONS = {
+    'macd_cross': '与 macd_bottom_reversal 是同一事件（DIF/DEA 穿越 ≡ MACD 柱符号翻转），'
+                  '但缺「量能放大」过滤；跨两段体检 +21.2/-7.4（符号翻转）vs +35.8/+13.6（两段皆正）',
+    'atr_breakout': '与 breakout 是同一突破事件（阈值改 ATR），且跨两段体检符号翻转（+3.0/-5.8 vs +6.8/+6.0）',
+}
+
+
+def redundant_of(name: str):
+    """若 name 属于冗余族，返回该族的「代表策略」id；否则 None。"""
+    return REDUNDANT_WITH.get(name)
+
+
+def independent_names(names=None) -> list:
+    """去掉冗余族成员，每个族只留一个代表（组合搜索用）。
+
+    保留入参顺序；`names` 为空时用 `default_registry.names()`。
+    """
+    src = list(names) if names else sorted(default_registry.names())
+    return [n for n in src if n not in REDUNDANT_WITH]
 
 
 # ══════════════════════════════════════════════════════════════════

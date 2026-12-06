@@ -345,16 +345,22 @@ def api_evolve_options():
     from backend.strategies.registry import default_registry as REG
     from backend.backtesting.per_stock_optimizer import (
         CostModel, StrategyCombo, SearchSpace, SEARCH_DEFAULT_ELITE)
-    from backend.strategies.chan_bsp import CHAN_STRATEGY_NAME, CHAN_DISPLAY_NAME
+    from backend.strategies.chan_bsp import (
+        CHAN_DISPLAY_NAME, CHAN_SEG_DISPLAY_NAME, CHAN_STRATEGY_NAMES)
+    from backend.strategies.registry import (
+        independent_names as _independent_names, REDUNDANT_WITH, REDUNDANT_REASONS)
     c = CostModel()
-    names = sorted(set(REG.names()) | {CHAN_STRATEGY_NAME})
+    # DM-867：笔级别 + 线段级别两级
+    # DM-869：展示用「全池」（含冗余成员，用户仍可单独回测），搜索用「去重池」
+    names = sorted(set(REG.names()) | set(CHAN_STRATEGY_NAMES))
+    pool = sorted(set(_independent_names()) | set(CHAN_STRATEGY_NAMES))
 
     # DM-149：把搜索空间的真实规模算出来给前端。
     # 用户问"是不是要选策略/能不能穷举" —— 答案是【不用选，全自动】且
     # 【穷举不可能：7 亿组合要数年】。把数字摆出来比讲道理有用。
     from math import comb
-    _s = len(names)
-    _sp = SearchSpace(strategies=names)
+    _s = len(pool)
+    _sp = SearchSpace(strategies=pool)
     _buy = sum(comb(_s, k) for k in range(_sp.max_buy + 1))
     _sell = sum(comb(_s, k) for k in range(_sp.max_sell + 1))
     _exits = (len(_sp.hold_days) * len(_sp.take_profits)
@@ -364,9 +370,16 @@ def api_evolve_options():
     _default_trials = 60 + SEARCH_DEFAULT_ELITE * 40 + 30   # = 330
     return jsonify({
         'strategies': names,
+        # DM-869：真正进入组合搜索的池（去掉冗余族成员：macd_bottom_reversal /
+        #   atr_breakout 与代表策略信号重叠 0.84 / 0.70，同池等于同一零件算两票）
+        'search_pool': pool,
+        'redundant_with': REDUNDANT_WITH,
+        'redundant_reasons': REDUNDANT_REASONS,
         # DM-131：返回【全部】策略的中文名，不只缠论。
         # 原实现只特判 chan_bsp，前端拿不到其余 15 个的名字（label_of 已封装 ID→中文的坑）。
-        'strategy_labels': {n: (CHAN_DISPLAY_NAME if n == CHAN_STRATEGY_NAME else StrategyCombo.label_of(n)) for n in names},
+        'strategy_labels': {n: ({'chan_bsp': CHAN_DISPLAY_NAME,
+                                 'chan_seg_bsp': CHAN_SEG_DISPLAY_NAME}.get(n)
+                                or StrategyCombo.label_of(n)) for n in names},
         'search_space': {
             'strategies': _s,
             'max_buy': _sp.max_buy, 'max_sell': _sp.max_sell,

@@ -1,5 +1,16 @@
 import logging
 
+# DM-877：实证分层（tier）。开源/精简部署没有 _audit 生成的 selection_eval.py 时，
+# 退化成「全部 neutral」= 原本口径，不报错、不改变行为。
+try:
+    from backend.services.selection_eval import tier as _selection_tier
+    from backend.services.selection_eval import TIER_LABELS as _TIER_LABELS
+except Exception:                                    # noqa: BLE001 见上
+    _TIER_LABELS = {}
+
+    def _selection_tier(_sid):
+        return None
+
 log = logging.getLogger('stock-app')
 
 SELECTION_STRATEGIES = {
@@ -297,6 +308,15 @@ CATEGORY_WEIGHTS.update({
     '缠论': 1.5,   # 缠论信号为独立强信号：12×1.5=18 ≥ 15 阈值，单策略触发即可入选
 })
 
+# DM-877：按 DM-872 的实证分层加权。
+# 实测 43 个选股策略里 27 个显著负向（触发后 20 日跑输同期市场），
+# 原口径「命中越多总分越高」等于给负 alpha 加分。30 只 × 1200 根 × 持有 20 日实测：
+#   现状 A（不加权）  IC=0.0232 (t=3.45)
+#   剔除负向 B        IC=0.0644 (t=9.78)   排序最强，但把中低分压平（四等分最低桶为空）
+#   按实证加权 C      IC=0.0514 (t=7.64)   分桶跨度最大 2.25pp  ← 采用
+# 负向不归零是有意的：保留一点信息量，避免把 43 个策略压成二值评分。
+TIER_WEIGHTS = {'positive': 1.5, 'negative': 0.2, 'neutral': 1.0, 'no_signal': 1.0}
+
 # ═══════════════════════════════════════════════════════════
 # 场景化选股分组（2026-08-25 重构：小白用户按"投资意图"一键选场景，
 # 替代看不懂的 40 个技术策略）。缠论选股为新增场景。
@@ -332,6 +352,42 @@ STRATEGY_SCENE = {}
 for _scene_id, _scene in SCENES.items():
     for _sid in _scene['strategies']:
         STRATEGY_SCENE[_sid] = _scene_id
+
+
+# DM-876：场景策略按实证分层排序 + 场景级实证汇总。
+# 背景（DM-872）：43 个选股策略里 27 个「触发后 20 日跑输同期市场」，
+#   而 SCENES 是硬编码的历史分组 —— 「强势进攻」7 个策略全负、「超跌抄底」8 个全负。
+#   不重排会让人以为点「强势进攻」就该追涨。这里做两件事：
+#   ① 每个场景内把 positive 排前面、negative 排最后（不改组成，只改推荐顺序）；
+#   ② 给场景挂 eval 汇总（中位超额 / 正负计数 / 实测个数），前端直接显示真相。
+# selection_eval 是纯常量模块（无 backend 依赖），不会与 selection_engine 循环导入。
+try:
+    from backend.services.selection_eval import SELECTION_EVAL as _EV_TABLE
+    _TIER_ORDER = {'positive': 0, 'neutral': 1, 'no_signal': 1, 'negative': 2}
+    for _sid_, _sc_ in SCENES.items():
+        try:
+            _sc_['strategies'].sort(
+                key=lambda s: _TIER_ORDER.get(
+                    (_EV_TABLE.get(s) or {}).get('tier') or 'neutral', 1))
+        except Exception:
+            pass
+        # no_signal 的 med 在实证 JSON 里是 0.0（不是 None），必须按 n 过滤，
+        # 否则 0.0 会被当成「零超额」计入中位数，把真实分布拽向 0。
+        _meds = [e['med'] for e in (_EV_TABLE.get(s) for s in _sc_['strategies'])
+                 if e and e.get('n') and e.get('med') is not None]
+        _meds.sort()
+        _sc_['eval'] = {
+            'median_pct': round(_meds[len(_meds) // 2], 2) if _meds else None,
+            'positive': sum(1 for s in _sc_['strategies']
+                            if (_EV_TABLE.get(s) or {}).get('tier') == 'positive'),
+            'negative': sum(1 for s in _sc_['strategies']
+                            if (_EV_TABLE.get(s) or {}).get('tier') == 'negative'),
+            'tested': len(_meds),
+            'total': len(_sc_['strategies']),
+            'asof': '2026-12-06',
+        }
+except Exception:            # 常量文件缺失时保持原样，绝不因实证数据而让选股不可用
+    pass
 
 
 def _chan_fast_signal(ind, min_move_pct=0.005):
@@ -1054,7 +1110,8 @@ def _check_fund_strategy(strat_id, fund, close_price=None):
     return 0, ''
 
 
-def analyze_stock(code, name, kline, enabled_strategies=None, fund=None, ind_override=None):
+def analyze_stock(code, name, kline, enabled_strategies=None, fund=None, ind_override=None,
+                  min_score=None):
     import numpy as np
     if not kline or len(kline) < 60:
         return None
@@ -1096,6 +1153,13 @@ def analyze_stock(code, name, kline, enabled_strategies=None, fund=None, ind_ove
     if enabled_strategies is None:
         enabled_strategies = list(SELECTION_STRATEGIES.keys())
 
+    # DM-871：`close` 原先只在「kline 自带指标」分支里定义，而基本面策略分支
+    #   （L1111）和末尾 L1130 都要用它 —— 一旦传了 `ind_override`（selection_cache
+    #   走的就是这条路）或走 `_compute_indicators` 分支，`close` 就是未定义名字，
+    #   只要财务数据非空且命中任一「基本面」策略就 NameError 500。
+    #   统一在进入循环前绑定，三个分支共用。
+    close = ind['close']
+
     total_score = 0
     cat_scores = {}
     triggered = []
@@ -1116,6 +1180,8 @@ def analyze_stock(code, name, kline, enabled_strategies=None, fund=None, ind_ove
             cat = strat['category']
             cat_weight = CATEGORY_WEIGHTS.get(cat, 0.1)
             weighted_score = score * cat_weight
+            # DM-877：乘上实证分层权重（无实证数据的部署 = 1.0，等价于原口径）
+            weighted_score *= TIER_WEIGHTS.get(_selection_tier(strat_id) or 'neutral', 1.0)
             total_score += weighted_score
             cat_scores[cat] = cat_scores.get(cat, 0) + weighted_score
             triggered.append({'id': strat_id, 'name': strat['name'], 'detail': detail, 'score': score, 'category': cat})
@@ -1124,7 +1190,10 @@ def analyze_stock(code, name, kline, enabled_strategies=None, fund=None, ind_ove
         return None
 
     total_score = min(100, total_score)
-    if total_score < 15:
+    # DM-875：入选门槛做成可选参数（默认仍是 15，线上行为完全不变）。
+    # 用途：实证实验需要用同一套打分拿到「未达门槛」的明细 —— 否则 <15 分的股票直接返回 None，
+    # 离线侧就没法比较「不同权重方案」的横截面区分度（拿不到 triggered 就无法重算分数）。
+    if total_score < (15 if min_score is None else min_score):
         return None
 
     close = ind['close']

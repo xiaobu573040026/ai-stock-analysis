@@ -543,41 +543,62 @@ class GapFillStrategy(Strategy):
     weight = 0.55
 
     def evaluate(self, ind: IndicatorData, scan_start: int) -> List[dict]:
+        """DM-865 重写：真缺口定义 + 完全因果（无向后看）。
+
+        修前的两个缺陷（实测：`gap_fill` 6 年收益 +83.7%、12/12 只全赢，
+        而同期买入持有中位 −43.6%，好到不像真的）：
+
+        ① **缺口定义错**。原代码 `prev_o, prev_c = open[i-1], close[i-1]`，
+           算的是「第 i-1 根的实体幅度」，不是跳空。真正的跳空是
+           `(open[t] - close[t-1]) / close[t-1]`。
+           后果：它找的是「大阳线/大阴线」，不是缺口。
+        ② **未来函数**。`if not filled and ...: _mk_sig(ind, i, ...)` 把
+           「未来 mf 根都没回补」这个必须在 i+mf 才能知道的事实，标在 i 当天发出；
+           而 `for k in range(1, mf+1)` 的向后扫也直接读了 `close[i+k]`。
+           回测引擎按信号日期执行 → 策略提前知道未来 10 天走势。
+
+        现版本用逐日状态机：第 t 天只读 `[0, t]`，缺口在第 t 天登记、
+        回补在第 t 天确认、到期未回补的续势信号也等到 t=j+mf 才发。
+        """
         sigs: List[dict] = []
         gp = float(self.params['gap_pct'])
         mf = int(self.params['max_fill_bars'])
         if ind.n < mf + 25:
             return sigs
         start = max(25, scan_start)
-        for i in range(start, ind.n):
-            prev_c, prev_o = ind.close[i - 1], ind.open_prices[i - 1]
-            if prev_c <= 0:
-                continue
-            gap_up = (prev_o - prev_c) / prev_c * 100
-            gap_dn = (prev_c - prev_o) / prev_c * 100
-            if gap_up >= gp:
-                # 向上缺口 → 超卖，等跌回补
-                filled = False
-                for k in range(1, mf + 1):
-                    if i + k >= ind.n:
-                        break
-                    if ind.close[i + k] <= prev_c:
-                        filled = True
-                        sigs.append(_mk_sig(ind, i + k, 'sell', '上缺口回补', self.name, '#f97316'))
-                        break
-                if not filled and i + mf < ind.n and ind.close[i] < prev_c:
-                    sigs.append(_mk_sig(ind, i, 'buy', '上缺口续涨', self.name, self.color))
-            elif gap_dn >= gp:
-                filled = False
-                for k in range(1, mf + 1):
-                    if i + k >= ind.n:
-                        break
-                    if ind.close[i + k] >= prev_c:
-                        filled = True
-                        sigs.append(_mk_sig(ind, i + k, 'buy', '下缺口回补', self.name, self.color))
-                        break
-                if not filled and i + mf < ind.n and ind.close[i] > prev_c:
-                    sigs.append(_mk_sig(ind, i, 'sell', '下缺口续跌', self.name, '#f97316'))
+        n = ind.n
+        gaps: dict = {}
+        filled: dict = {}
+        for t in range(start, n):
+            # ── 1) t 当天是否跳空（跳空 = 今开 vs 昨收，t 日收盘时可知） ──
+            prev_c = ind.close[t - 1]
+            if prev_c > 0:
+                o = ind.open_prices[t]
+                if (o - prev_c) / prev_c * 100.0 >= gp:
+                    gaps[t] = ('up', prev_c)
+                elif (prev_c - o) / prev_c * 100.0 >= gp:
+                    gaps[t] = ('dn', prev_c)
+            # ── 2) 最近 mf 根内的缺口，今天是否被回补 ──
+            for j in range(max(start, t - mf), t):
+                g = gaps.get(j)
+                if not g or filled.get(j):
+                    continue
+                kind, ref = g
+                if kind == 'up' and ind.close[t] <= ref:
+                    filled[j] = True
+                    sigs.append(_mk_sig(ind, t, 'sell', '上缺口回补', self.name, '#f97316'))
+                elif kind == 'dn' and ind.close[t] >= ref:
+                    filled[j] = True
+                    sigs.append(_mk_sig(ind, t, 'buy', '下缺口回补', self.name, self.color))
+            # ── 3) 到期仍未回补 → 续势，等到 t = j+mf 才发 ──
+            j = t - mf
+            g = gaps.get(j)
+            if g and not filled.get(j):
+                kind, ref = g
+                if kind == 'up' and ind.close[t] < ref:
+                    sigs.append(_mk_sig(ind, t, 'buy', '上缺口续涨', self.name, self.color))
+                elif kind == 'dn' and ind.close[t] > ref:
+                    sigs.append(_mk_sig(ind, t, 'sell', '下缺口续跌', self.name, '#f97316'))
         return sigs
 
 
@@ -784,6 +805,95 @@ class TurnoverShrinkStrategy(Strategy):
 #  注册表
 # ============================================================
 
+class TrendQualityRSQRStrategy(Strategy):
+    """趋势质量（RSQR）— 用 20 日线性回归的 R² 判断趋势"干净程度"。
+
+    因子出处：Qlib Alpha158 的 `RSQR{w}` / `SLOPE{w}` 系列
+    （Microsoft qlib: `qlib/contrib/data/loader.py` 的 Alpha158 定义，
+    `RSQR20 = 1 - SSres/SStot`，`SLOPE20 = 对时间轴的回归斜率）。
+
+    与池内既有策略的区别（这是它能进池的唯一理由）：
+      现有趋势类策略（ma_cross / macd_cross / breakout / king_strategy_v7）
+      只看**方向**（有没有上穿、有没有破位），不看**质量**。
+      同样的"均线多头排列"，可能是慢慢爬（R² 0.9），
+      也可能是暴涨暴跌来回抽（R² 0.1）——后者追进去大概率被埋。
+      RSQR 正好量化这件事，是原池完全没有的维度。
+
+    逻辑（趋势中的回调低吸，不是追突破）：
+      buy : R² >= r2_min 且 斜率 > 0 且 收盘价回踩到 ma10 附近（-band ~ +0.4band）
+            且 站在 ma20 之上
+      sell: R² >= r2_min 且 斜率转负 且 收盘价跌破 ma10
+
+    因果性：第 i 天只用 `close[i-w+1 : i+1]`，指标用 ind 现成的 ma10/ma20，
+            不做任何向后切片（见本文件顶部铁律①）。
+    买卖对称：两侧都有（铁律②）。同时用 prev_state 做边沿触发 ——
+            只在一波行情的**第一天**发信号，避免趋势中连续 5 天报同一个买点
+            把信号集合撑大（会污染 Jaccard 冗余度与组合搜索的频次口径）。
+    """
+    name = 'trend_quality_rsqr'
+    description = '趋势质量RSQR：20日回归R²筛"干净上升趋势"，回踩ma10低吸'
+    category = '趋势质量'
+    color = '#7c3aed'
+    params = {'window': 20, 'r2_min': 0.70, 'slope_min': 0.001,
+              'band_pct': 3.0, 'edge_trigger': True}
+    weight = 0.5
+
+    def evaluate(self, ind: IndicatorData, scan_start: int) -> List[dict]:
+        sigs: List[dict] = []
+        w = int(self.params['window'])
+        r2_min = float(self.params['r2_min'])
+        slope_min = float(self.params['slope_min'])
+        band = float(self.params['band_pct']) / 100.0
+        edge = bool(self.params.get('edge_trigger', True))
+        if ind.n < w + 10 or w < 5:
+            return sigs
+
+        start = max(w, int(scan_start or 0))
+        xs = np.arange(w, dtype=np.float64)
+        xm = float(xs.mean())
+        sxx = float(((xs - xm) ** 2).sum())
+        if sxx <= 0:
+            return sigs
+
+        prev_buy = False
+        prev_sell = False
+        for i in range(start, ind.n):
+            lo = i - w + 1
+            if lo < 0:
+                continue
+            c = ind.close[lo:i + 1]                 # 含当前根，纯因果
+            if len(c) != w or not np.all(np.isfinite(c)):
+                continue
+            ma10 = float(ind.ma10[i])
+            ma20 = float(ind.ma20[i])
+            px = float(ind.close[i])
+            if not (np.isfinite(ma10) and np.isfinite(ma20)) or ma10 <= 0 or ma20 <= 0:
+                continue
+
+            ym = float(c.mean())
+            cov = float(((xs - xm) * (c - ym)).sum())
+            slope = cov / sxx
+            ss_tot = float(((c - ym) ** 2).sum())
+            if ss_tot <= 0:
+                continue
+            yhat = slope * (xs - xm) + ym
+            ss_res = float(((c - yhat) ** 2).sum())
+            r2 = 1.0 - ss_res / ss_tot
+            slope_pct = slope / max(ym, 1e-9)        # 日均涨幅（归一化，跨股票可比）
+            dev = px / ma10 - 1.0                    # 相对 ma10 偏离
+
+            is_buy = (r2 >= r2_min and slope_pct >= slope_min
+                      and -band <= dev <= band * 0.4 and px > ma20)
+            is_sell = (r2 >= r2_min and slope_pct <= -slope_min and px < ma10)
+
+            if is_buy and (not edge or not prev_buy):
+                sigs.append(_mk_sig(ind, i, 'buy', '趋势质量RSQR', self.name, self.color))
+            if is_sell and (not edge or not prev_sell):
+                sigs.append(_mk_sig(ind, i, 'sell', '趋势质量RSQR', self.name, self.color))
+            prev_buy, prev_sell = is_buy, is_sell
+        return sigs
+
+
 def register_extended(registry) -> List[Strategy]:
     """把 12 个扩展策略注册进给定 registry，返回实例列表。"""
     items = [
@@ -799,6 +909,7 @@ def register_extended(registry) -> List[Strategy]:
         DualThRSI2Strategy(),
         BollingerSqueezeMeanRevertStrategy(),
         TurnoverShrinkStrategy(),
+        TrendQualityRSQRStrategy(),
     ]
     for s in items:
         registry.register(s)
@@ -812,4 +923,5 @@ EXTENDED_STRATEGIES = [
     LimitUpOpenStrategy, GapFillStrategy, MomentumBreakStrategy,
     DualThRSI2Strategy, BollingerSqueezeMeanRevertStrategy,
     TurnoverShrinkStrategy,
+    TrendQualityRSQRStrategy,
 ]

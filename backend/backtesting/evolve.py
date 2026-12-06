@@ -329,8 +329,12 @@ def evolve_symbol(code: str, n_folds: int = 3, train_min: int = 1500,
     cost = CostModel(slippage=CostModel().slippage * slippage_mult)
     # 缠论买卖点与 15 个技术策略并列，让进化引擎能自己决定这只股票适不适合用缠论。
     # 不做「缠论优先」的特殊处理 —— 那等于替用户预设了答案。
-    from backend.strategies.chan_bsp import CHAN_STRATEGY_NAME
-    strategies = sorted(set(REG.names()) | {CHAN_STRATEGY_NAME})
+    # DM-867：笔级别 + 线段级别两级都进池（analyze_chan 一次计算同时产出，零额外成本）
+    # DM-869：去掉冗余族成员（macd_bottom_reversal / atr_breakout），它们与代表策略
+    #   信号重叠 0.84 / 0.70，同池等于同一零件算两票
+    from backend.strategies.chan_bsp import CHAN_STRATEGY_NAMES
+    from backend.strategies.registry import independent_names as _independent_names
+    strategies = sorted(set(_independent_names()) | set(CHAN_STRATEGY_NAMES))
     sp = SearchSpace(strategies=strategies, max_buy=3, max_sell=2)
     # DM-134：开启一字板不可成交约束（A股硬约束）。
     # 不开启 = 假设任何价格都能成交（无限流动性），回测会系统性偏乐观。
@@ -432,15 +436,20 @@ def evolve_symbol(code: str, n_folds: int = 3, train_min: int = 1500,
         )
         # DM-157 修复：之前漏了这个导入 → 零件诊断整体抛 NameError
         # （被下面的 except 兜住，表现为"零件诊断失败"，但功能实际没生效）。
-        from backend.strategies.chan_bsp import CHAN_DISPLAY_NAME
-        _pool = sorted(set(REG.names()) | {CHAN_STRATEGY_NAME})
+        from backend.strategies.chan_bsp import (
+            CHAN_DISPLAY_NAME, CHAN_SEG_DISPLAY_NAME, CHAN_STRATEGY_NAMES)
+        from backend.strategies.registry import independent_names as _independent_names
+        _CHAN_LABELS = {'chan_bsp': CHAN_DISPLAY_NAME,
+                        'chan_seg_bsp': CHAN_SEG_DISPLAY_NAME}
+        # DM-869：组合搜索用去重池（同族只留代表）
+        _pool = sorted(set(_independent_names()) | set(CHAN_STRATEGY_NAMES))
         _best_combo = wf.get('last_combo')      # DM-157：walk-forward 已选出，直接复用
         if _best_combo is not None:
             _ca = audit_components(
                 kl, prep, _best_combo, _pool, cost,
                 start_idx=120, code=code,
-                label_fn=lambda s: (CHAN_DISPLAY_NAME if s == CHAN_STRATEGY_NAME
-                                    else StrategyCombo.label_of(s)),
+                label_fn=lambda s: (_CHAN_LABELS.get(s)
+                                    or StrategyCombo.label_of(s)),
                 limit_check=True)
             rep['component_audit'] = _ca
             rep['component_audit_text'] = format_component_audit(_ca)

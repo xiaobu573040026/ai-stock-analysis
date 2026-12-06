@@ -153,13 +153,20 @@
               <i class="fas sel-scene-icon" :class="'fa-'+sc.icon"></i>
               <span class="sel-scene-name">{{ sc.name }}</span>
               <span class="sel-scene-count">{{ sc.strategies.length }}</span>
+              <!-- DM-876：场景的历史实证汇总。43 个策略里 27 个负向，「强势进攻/超跌抄底/
+                   趋势跟随」三个场景实测全部跑输市场 —— 不显示就是误导用户点进去追涨。 -->
+              <span v-if="sc.eval && sc.eval.median_pct !== null"
+                    class="sel-scene-ev" :class="'ev-' + (sc.eval.median_pct >= 0 ? 'positive' : 'negative')"
+                    :title="sceneEvTitle(sc)">{{ sceneEvText(sc) }}</span>
             </div>
           </div>
           <!-- 进阶：场景 tab + 策略勾选 + 按此场景选股 -->
           <div class="sel-adv" v-if="selMode==='advanced'">
             <div class="sel-adv-tabs">
-              <button class="sel-adv-tab" v-for="(sc, sid) in scenes" :key="sid" :class="{on: activeScene===sid}" @click="switchScene(sid)">
+              <button class="sel-adv-tab" v-for="(sc, sid) in scenes" :key="sid" :class="{on: activeScene===sid}" @click="switchScene(sid)" :title="sceneEvTitle(sc)">
                 <i class="fas" :class="'fa-'+sc.icon"></i> {{ sc.name }}
+                <span v-if="sc.eval && sc.eval.median_pct !== null"
+                      class="sel-adv-tab-ev" :class="'ev-' + (sc.eval.median_pct >= 0 ? 'positive' : 'negative')">{{ sceneEvText(sc) }}</span>
               </button>
             </div>
             <div class="sel-adv-body">
@@ -168,6 +175,7 @@
                   <input type="checkbox" v-model="enabledStrategies" :value="sid">
                   <span class="sel-adv-dot"></span>
                   <span class="sel-adv-name">{{ allStrategies[sid]?.name }}</span>
+                  <span v-if="allStrategies[sid]?.ev" class="sel-strat-ev" :class="'ev-' + allStrategies[sid].ev.tier" :title="evTitle(allStrategies[sid].ev)">{{ evText(allStrategies[sid].ev) }}</span>
                   <span class="sel-adv-desc" :title="allStrategies[sid]?.desc">{{ allStrategies[sid]?.desc }}</span>
                 </label>
               </div>
@@ -177,6 +185,11 @@
             </div>
           </div>
           <!-- 专家：全量分类策略列表 -->
+          <div class="sel-ev-hint" v-if="selMode==='expert'">
+            <i class="fas fa-flask-vial"></i>
+            <span>标签是<b>历史实证</b>（100 只 × 1200 根 × 持有 20 日的超额中位）。
+              红色「偏弱」= 历史上跑输同期市场，别单独用。</span>
+          </div>
           <div class="sel-strat-list" v-if="selMode==='expert'">
             <div class="sel-cat" v-for="(items, cat) in strategyCategories" :key="cat">
               <div class="sel-cat-head" @click="toggleCat(cat)">
@@ -188,6 +201,9 @@
                 <input type="checkbox" :value="s.id" v-model="enabledStrategies" hidden />
                 <i class="fas" :class="enabledStrategies.includes(s.id)?'fa-check-circle':'fa-circle'"></i>
                 <span class="sel-strat-name">{{ s.name }}</span>
+                <!-- DM-872：历史有效性角标。用户按下「开始」之前就该知道这个策略历史上跑不跑赢市场 -->
+                <span v-if="s.ev" class="sel-strat-ev" :class="'ev-' + s.ev.tier"
+                      :title="evTitle(s.ev)">{{ evText(s.ev) }}</span>
               </label>
             </div>
           </div>
@@ -647,6 +663,51 @@ const selRunTime = ref('')  // 问题5：选股结果数据生成时间
 
 const strategyCategories = ref({})
 const allStrategies = ref({})
+
+/* DM-872：策略历史有效性角标。
+   数据来自后端 `/api/selection/strategies` 每项的 `ev`（由 _audit/eval_selection_strategies.py
+   的实证结果生成 backend/services/selection_eval.py）。口径：100 只股票 × 1200 根日K ×
+   持有 20 日，相对「同一交易日、同一批样本股票」等权市场的超额中位数（pp）。
+   意义：让用户在选择之前就知道「这个策略历史上是跑赢还是跑输」，而不是只看到名字好看。 */
+const EV_TIER_LABEL = { positive: '偏强', negative: '偏弱', neutral: '中性', no_signal: '无信号' }
+function evText(ev) {
+  if (!ev) return ''
+  if (ev.tier === 'no_signal') return '无信号'
+  const v = ev.med
+  if (v === null || v === undefined || !isFinite(v)) return EV_TIER_LABEL[ev.tier] || ''
+  return (v >= 0 ? '+' : '') + v.toFixed(1) + 'pp'
+}
+function evTitle(ev) {
+  if (!ev) return ''
+  const p = ['历史实证：' + (EV_TIER_LABEL[ev.tier] || ev.tier)]
+  if (ev.med !== null && ev.med !== undefined && isFinite(ev.med)) {
+    p.push('20 日超额中位 ' + ev.med.toFixed(2) + 'pp')
+  }
+  if (ev.n) p.push('样本 ' + ev.n + ' 个股票日')
+  if (ev.t !== null && ev.t !== undefined) p.push('t=' + ev.t)
+  if (ev.z !== null && ev.z !== undefined) p.push('安慰剂 z=' + ev.z)
+  p.push('口径：100 只 × 1200 根 × 持有 20 日（DM-872）')
+  return p.join(' · ')
+}
+/* DM-876：场景级实证（该场景策略集的中位超额）。场景是「打包推荐」，
+   所以要说的是这一整包的历史成绩，而不是单个策略的成绩。 */
+function sceneEvText(sc) {
+  const e = sc && sc.eval
+  if (!e || e.median_pct === null || e.median_pct === undefined) return ''
+  return (e.median_pct >= 0 ? '+' : '') + e.median_pct.toFixed(2) + 'pp'
+}
+function sceneEvTitle(sc) {
+  const e = (sc && sc.eval) || {}
+  if (e.median_pct === null || e.median_pct === undefined) {
+    return (sc && sc.desc) ? String(sc.desc) : ''
+  }
+  const p = ['本场景策略集的历史实证：20 日超额中位 ' + e.median_pct.toFixed(2) + 'pp',
+             '共 ' + e.total + ' 个策略，实测 ' + e.tested + ' 个（正向 ' + e.positive
+             + ' / 负向 ' + e.negative + '）']
+  if (e.median_pct < 0) p.push('这个场景整体跑输同期市场，别把「点它就赚钱」当默认预期')
+  p.push('口径：100 只 × 1200 根 × 持有 20 日（DM-872）')
+  return p.join(' · ')
+}
 // ── 2026-08-25 重构：新手/进阶/专家 三模式 + 场景化选股 ──
 // DM-115 遗留：localStorage 裸读保护——隐私模式/存储损坏时 getItem 抛异常，不崩选股页
 let _savedSelMode = 'novice'
@@ -1683,6 +1744,27 @@ function dateClass(dateStr) {
 .sel-strat{display:flex;align-items:center;gap:8px;padding:5px 16px 5px 36px;cursor:pointer;font-size:12px;color:var(--text);transition:all .1s}
 .sel-strat:hover{background:#f0f4ff}.sel-strat.on{color:var(--primary)}.sel-strat i{font-size:12px}.sel-strat.on i{color:var(--primary)}
 .sel-strat-name{font-weight:500;white-space:nowrap}
+/* DM-872：历史有效性角标（偏强=绿/偏弱=红/中性=灰）。用 score-high/score-low 同一套语义，
+   与 A 股「红涨绿跌」不冲突——它描述的是「策略相对基准的超额」，不是当日涨跌。 */
+.sel-strat-ev{margin-left:6px;font-size:10px;line-height:1.5;padding:0 4px;border-radius:3px;
+  font-variant-numeric:tabular-nums;cursor:help;white-space:nowrap}
+.sel-strat-ev.ev-positive{color:var(--success);background:var(--fall-bg)}
+.sel-strat-ev.ev-negative{color:var(--danger);background:var(--rise-bg)}
+.sel-strat-ev.ev-neutral,.sel-strat-ev.ev-no_signal{color:var(--text3);background:var(--bg-tertiary)}
+/* DM-876：场景级实证徽标（与策略角标同一套配色，尺寸更小，避免撑爆场景卡） */
+.sel-scene-ev{margin-left:4px;font-size:9.5px;line-height:1.5;padding:0 3px;border-radius:3px;
+  font-variant-numeric:tabular-nums;white-space:nowrap}
+.sel-scene-ev.ev-positive{color:var(--success);background:var(--fall-bg)}
+.sel-scene-ev.ev-negative{color:var(--danger);background:var(--rise-bg)}
+.sel-adv-tab-ev{margin-left:4px;font-size:9.5px;padding:0 3px;border-radius:3px;
+  font-variant-numeric:tabular-nums}
+.sel-adv-tab-ev.ev-positive{color:var(--success)}
+.sel-adv-tab-ev.ev-negative{color:var(--danger)}
+/* DM-872：专家模式顶部口径说明（避免用户把红色角标误解成「当日跌」） */
+.sel-ev-hint{display:flex;gap:6px;align-items:flex-start;margin:0 0 8px;padding:7px 9px;
+  border-radius:6px;background:var(--bg-tertiary);color:var(--text2);font-size:11.5px;line-height:1.6}
+.sel-ev-hint i{margin-top:2px;color:var(--primary)}
+.sel-ev-hint b{color:var(--text)}
 .sel-history{border-top:1px solid var(--border2);padding:10px 0}
 .sel-history-head{padding:4px 16px 6px;font-size:12px;font-weight:600;color:var(--text2)}
 .sel-history-item{display:flex;align-items:center;gap:8px;padding:5px 16px;cursor:pointer;font-size:11px;color:var(--text);transition:background .1s}

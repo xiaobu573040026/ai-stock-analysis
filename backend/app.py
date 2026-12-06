@@ -357,3 +357,26 @@ if os.environ.get('WERKZEUG_RUN_MAIN') == 'true' or 'WERKZEUG_RUN_MAIN' not in o
                 pass
     import threading as _th
     _th.Thread(target=_boot_cache_check, daemon=True, name='boot-cache').start()
+
+    # ── DM-888（2026-12-07）：商品行情冷启动预热 ──
+    # 实测（重启后连测）：`?lite=1` 3.8~4.0s（首屏用这个，CommodityView.vue:463），
+    # 完整版（补 spark，:442）15.2s，进程内第一次调用更慢（24.0s，含数据源连接建立）。
+    # 所以预热必须**按前端真实调用顺序**来：先 lite（首屏），隔 3s 再完整版（后台补 spark）。
+    # 启动 25s 后跑（错开 boot-cache 的 6s），避免同时打数据源。
+    def _boot_commodity_warm():
+        import time as _t
+        _t.sleep(25)
+        _hdr = {'Authorization': 'Bearer ' + API_TOKEN}
+        for _url, _label in (('/api/commodity/list?lite=1', 'lite'), ('/api/commodity/list', 'full')):
+            try:
+                _t0 = _t.time()
+                with app.test_client() as _c:
+                    _r = _c.get(_url, headers=_hdr)
+                app.logger.info(f'[预热] {_label} 状态码 {_r.status_code} 耗时 {_t.time() - _t0:.1f}s')
+            except Exception as _e:
+                try:
+                    app.logger.warning(f'[预热] {_label} 预热失败: {type(_e).__name__}: {str(_e)[:100]}')
+                except Exception:
+                    pass
+            _t.sleep(3)
+    _th.Thread(target=_boot_commodity_warm, daemon=True, name='boot-commodity').start()

@@ -654,7 +654,7 @@ def run_synthesis_challenge(
         backtest, CostModel, StrategyCombo,
     )
     from backend.backtesting.evolve import REG
-    from backend.strategies.chan_bsp import CHAN_STRATEGY_NAME
+    from backend.strategies.chan_bsp import CHAN_STRATEGY_NAMES
 
     cost = CostModel()
     n = len(kl)
@@ -711,7 +711,7 @@ def run_synthesis_challenge(
 
     # ③ 手写策略对照组（同一 OOS 段）
     hw_rows: List[Dict] = []
-    for sid in list(REG.names()) + [CHAN_STRATEGY_NAME]:
+    for sid in list(REG.names()) + list(CHAN_STRATEGY_NAMES):
         bmap = {i: {sid} for i, ss in prep['buy'].items() if sid in ss and i >= split}
         smap = {i: {sid} for i, ss in prep['sell'].items() if sid in ss and i >= split}
         r_ = _eval(sid, bmap, smap, split)

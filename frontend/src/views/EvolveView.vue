@@ -74,10 +74,13 @@
            系统自动使用全部策略搜索，用户不需要也不能在这里选。
            现在加一行明确说明，并把缠论改成中性标记（不再是"选中感"高亮）。 -->
       <div class="side-block" v-if="poolNames.length">
-        <label class="fld-label">策略池（{{ poolNames.length }} 个 · 系统全自动搜索）</label>
+        <label class="fld-label">策略池（{{ poolItems.length }} 个 · 搜索用 {{ searchCount }} 个）</label>
         <div class="pool" v-show="poolOpen">
-          <span v-for="n in poolNames" :key="n" class="pool-tag"
-                :class="{ chan: n === '缠论买卖点' }">{{ n }}<i v-if="n === '缠论买卖点'" class="pool-spec">特</i></span>
+          <!-- DM-869：同源成员照常展示（用户仍可单独回测），但不重复计入组合搜索，
+               标签弱化 + 右上角「同」角标，鼠标悬停给出口径原因。 -->
+          <span v-for="it in poolItems" :key="it.id" class="pool-tag"
+                :class="{ chan: it.isChan, dup: it.dup }"
+                :title="it.tip">{{ it.label }}<i v-if="it.isChan" class="pool-spec">特</i><i v-else-if="it.dup" class="pool-spec pool-spec-dup">同</i></span>
         </div>
         <button class="pool-toggle" @click="poolOpen = !poolOpen">
           {{ poolOpen ? '收起' : '展开' }}策略池 · 引擎自动搜索全部，无需选择
@@ -763,6 +766,11 @@ const GLOSSARY = {
    作用不只是"填空白"——老板有权在按下按钮前就知道系统到底在哪些策略里搜、
    按什么费率扣钱。这两项都是后端 options 接口的实况，不在前端硬编码。 */
 const poolNames = ref([])
+/* DM-869：策略池明细。后端同时给了「全部」（strategies）与「实际参与组合搜索的池」
+   （search_pool），以及同源映射 redundant_with / redundant_reasons。
+   展示全部（用户可能就想单独回测某个冗余成员），但把「真正搜多少个」说清楚。 */
+const poolItems = ref([])
+const searchCount = computed(() => poolItems.value.filter((x) => !x.dup).length)
 const poolOpen = ref(false)   // T307：策略池默认折叠，避免 28 标签密集堆砌
 const advOpen = ref(false)   // T307：高级信息（搜索空间/成本/读法）默认折叠
 const paramsOpen = ref(false)   // T310：分析参数默认折叠，减少左栏空间占用
@@ -809,7 +817,24 @@ async function loadOptions() {
        此处显式消费 `o.error`：失败置 true 且 **在赋值前 return**（保留已有旧值、不覆盖）。 */
     if (!o || o.error) { optionsErr.value = true; return }
     optionsErr.value = false
-    poolNames.value = (o.strategies || []).map((s) => o.strategy_labels?.[s] || s)
+    const _rw = o.redundant_with || {}
+    const _rr = o.redundant_reasons || {}
+    const _search = new Set(o.search_pool || o.strategies || [])
+    poolItems.value = (o.strategies || []).map((s) => {
+      const isChan = s === 'chan_bsp' || s === 'chan_seg_bsp'
+      // 兜底：后端没给 search_pool 时，只按 redundant_with 判断，避免把全部标成「同」
+      const dup = !!_rw[s] || (o.search_pool ? !_search.has(s) : false)
+      return {
+        id: s,
+        label: o.strategy_labels?.[s] || s,
+        isChan,
+        dup,
+        tip: _rr[s] || (dup
+          ? '与 ' + (_rw[s] || '同族策略') + ' 信号高度重叠，不重复计入搜索'
+          : (isChan ? '缠论（笔级别 / 线段级别）' : '')),
+      }
+    })
+    poolNames.value = poolItems.value.map((x) => x.label)
     cost.value = o.cost_model || null
     searchSpace.value = o.search_space || null
     if (o.search_hints?.length) searchHints.value = o.search_hints
@@ -1073,6 +1098,9 @@ onUnmounted(() => { if (timer) clearInterval(timer); timer = null; pollGen++ })
 .pool-tag { font-size: 10.5px; line-height: 1.4; padding: 2.5px 6px; border-radius: 3px;
   background: var(--bg-tertiary); color: var(--text2); border: 1px solid var(--border); white-space: nowrap; }
 .pool-tag.chan { color: var(--primary); border-color: var(--primary); font-weight: 500; }
+/* DM-869：同源成员视觉弱化（不删——用户仍可单独回测），右上角灰「同」 */
+.pool-tag.dup { opacity: .6; }
+.pool-spec-dup { background: var(--text3); }
 /* DM-149：缠论原来是整块高亮，视觉上像"已被选中"，让人误以为要自己挑策略。
    改为原色标签 + 右上角一个小「特」字标记 —— 只说明它特殊，不暗示选中。 */
 .pool-spec { font-style: normal; font-size: 9px; margin-left: 3px; padding: 0 3px;

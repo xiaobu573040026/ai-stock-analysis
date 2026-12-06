@@ -86,15 +86,24 @@ def api_selection_stocks():
 @bp.route('/api/selection/strategies')
 def api_selection_strategies():
     from ..services.selection_engine import SELECTION_STRATEGIES, CATEGORY_WEIGHTS, SCENES, STRATEGY_SCENE
+    # DM-872：带上每个策略的历史有效性（100 只 × 1200 根 × 20 日的单策略实证）。
+    # 前端据此打「历史负 alpha」角标 —— 只提示，不禁用：用户仍可看它触发了哪些股票。
+    from ..services.selection_eval import SELECTION_EVAL, EVAL_ASOF, EVAL_SOURCE
     cats = {}
     for sid, s in SELECTION_STRATEGIES.items():
         cat = s['category']
         if cat not in cats:
             cats[cat] = []
         cats[cat].append({'id': sid, 'name': s['name'], 'desc': s['desc'], 'category': cat,
-                          'scene': STRATEGY_SCENE.get(sid, '')})
-    return jsonify({'strategies': SELECTION_STRATEGIES, 'categories': cats,
-                    'category_weights': CATEGORY_WEIGHTS, 'scenes': SCENES})
+                          'scene': STRATEGY_SCENE.get(sid, ''),
+                          'ev': SELECTION_EVAL.get(sid)})
+    # DM-884：`strategies` 原样返回常量字典，导致进阶模式的勾选行拿不到 ev（只有 categories 有）。
+    #   这里返回浅拷贝并挂上 ev，让「进阶模式」也能显示历史有效性角标（与专家模式一致）。
+    strategies_with_ev = {sid: dict(s, ev=SELECTION_EVAL.get(sid))
+                          for sid, s in SELECTION_STRATEGIES.items()}
+    return jsonify({'strategies': strategies_with_ev, 'categories': cats,
+                    'category_weights': CATEGORY_WEIGHTS, 'scenes': SCENES,
+                    'eval_asof': EVAL_ASOF, 'eval_source': EVAL_SOURCE})
 
 
 @bp.route('/api/selection/update_stocks', methods=['POST'])
