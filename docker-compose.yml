@@ -1,0 +1,15 @@
+version: '3.8'
+services:
+  stock-app:
+    build: .
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./data:/app/data
+      - ./.env:/app/.env:ro
+      - ./ai_config.json:/app/ai_config.json
+      # DM-122：favorites.json 已归档（自选改由 SQLite data/ 持久化）。
+      # 原挂载 ./favorites.json 在源文件缺失时会被 Docker 建为空目录，故移除。
+    environment:
+      - TZ=Asia/Shanghai
+    restart: unless-stopped

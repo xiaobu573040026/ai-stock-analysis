@@ -1,0 +1,33 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+# DM-121：正确 backend——原 setuptools.backends._legacy 不存在，任何 pip install . 都会 ModuleNotFoundError
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ai-stock-analysis"
+version = "5.0.0"
+requires-python = ">=3.12"
+dependencies = [
+    "flask>=2.3.0",
+    "flask-cors>=4.0.0",
+    "requests",
+    "pandas",
+    "numpy",
+    "akshare",
+    "httpx",
+    "markdown",
+]
+
+[project.optional-dependencies]
+talib = ["TA-Lib"]
+monitoring = ["psutil>=5.9.0"]
+dev = [
+    "pytest",
+    "pytest-cov",
+]
+
+[tool.setuptools.packages.find]
+include = ["backend*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

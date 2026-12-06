@@ -1,0 +1,121 @@
+/* ═══════════════════════════════════════════════════════════════
+   Theme Variables: Light (fixed) — 暗黑主题已移除（2026-08-26）
+   ═══════════════════════════════════════════════════════════════ */
+
+:root {
+  /* ── 主色 & 强调色 ── */
+  --primary: #4d6bfe;
+  --primary-hover: #3d5af1;
+  --primary-active: #3450d6;
+  --primary-light: #eef2ff;
+  --primary-lighter: #f8faff;
+  --primary-grad: linear-gradient(135deg, #4d6bfe, #7d9bff);
+  --accent: #6d8cff;
+  --accent-light: #e8efff;
+  --accent-hover: #5a78f0;
+  --accent-grad: linear-gradient(135deg, #7db9ff, #6d8cff);
+
+  /* ── 语义色 ── */
+  --success: #16a34a;
+  --danger: #e11d48;
+  --warning: #f59e0b;
+  --cyan: #7d9bff;
+  --pink: #f43f5e;
+  --purple: #7d9bff;
+  --yellow: #f59e0b;
+
+  /* ── 涨跌色（A股：红涨绿跌） ── */
+  --rise: #e11d48;
+  --rise-bg: #fdeef0;
+  --fall: #16a34a;
+  --fall-bg: #e8f7e9;
+  --flat: #94a3b8;
+
+  /* ── 背景层次 ── */
+  --bg: #f7f8fa;
+  --bg-secondary: #f0f2f5;
+  --bg-tertiary: #eef1f6;
+  --card: #fff;
+  --card-hover: #fafbff;
+
+  /* ── 文字层次（DM-115: 全部统一黑色，禁止灰色文字不显眼） ── */
+  --text: #1e293b;
+  --text2: #1e293b;
+  --text3: #1e293b;
+
+  /* ── 边框 ── */
+  --border: #e6e9f2;
+  --border2: #f1f3f8;
+
+  /* ── 玻璃拟态 ── */
+  --glass: rgba(255, 255, 255, .93);
+  --glass-strong: rgba(255, 255, 255, .97);
+  --glass-border: rgba(255, 255, 255, .88);
+  --glass-bg: rgba(255, 255, 255, 0.8);
+
+  /* ── 阴影 ── */
+  --shadow: 0 1px 2px rgba(77, 107, 254, .06), 0 4px 14px rgba(77, 107, 254, .05);
+  --shadow-hover: 0 6px 20px rgba(77, 107, 254, .12), 0 2px 6px rgba(77, 107, 254, .06);
+  --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.08);
+  --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.1);
+
+  /* ── 圆角 ── */
+  --r: 12px;
+  --r-sm: 8px;
+  --r-lg: 18px;
+
+  /* ── 头部渐变 ── */
+  --header-grad: linear-gradient(180deg, #f0f4ff, #e9eefc);
+
+  /* ── 输入框 / 表单 ── */
+  --input-bg: rgba(255, 255, 255, .72);
+  --input-bg-focus: rgba(255, 255, 255, .72);
+  --input-border-hover: #c3c8ee;
+
+  /* ── 滚动条 ── */
+  --scrollbar-thumb: #c3cdf7;
+  --scrollbar-thumb-hover: #a9b6f2;
+
+  /* ── 表格 ── */
+  --table-header-bg: var(--header-grad);
+  --table-header-color: #3d5af1;
+  --table-header-border: #dfe6f8;
+  --table-row-even: rgba(255, 255, 255, .5);
+  --table-row-hover: rgba(77, 107, 254, .07);
+
+  /* ── 代码块 ── */
+  --code-bg: #0f172a;
+  --code-text: #e2e8f0;
+  --code-header-bg: #1e293b;
+  --code-header-text: #e2e8f0;
+
+  /* ── 弹窗覆盖层 ── */
+  --modal-overlay: rgba(30, 27, 75, .4);
+
+  /* ── body 渐变背景 ── */
+  --body-bg-image:
+    radial-gradient(1100px 520px at 8% -8%, rgba(77, 107, 254, .09), transparent 60%),
+    radial-gradient(900px 480px at 105% 4%, rgba(109, 140, 255, .07), transparent 55%),
+    radial-gradient(760px 520px at 50% 112%, rgba(244, 63, 94, .05), transparent 60%),
+    linear-gradient(180deg, #f8f9fc, #eef0f6);
+}
+
+
+/* ═══════════════════════════════════════════════════════════════
+   Responsive Breakpoints
+   Target: usable at 1024px, good at 1280px+, desktop optimized at 1920px+
+   ═══════════════════════════════════════════════════════════════ */
+
+@media (max-width: 1200px) {
+  :root {
+    --sidebar-width: 240px;
+    --content-padding: 1rem;
+  }
+}
+@media (max-width: 1024px) {
+  :root {
+    --sidebar-width: 200px;
+    --content-padding: 0.75rem;
+    --font-size-base: 0.85rem;
+  }
+}

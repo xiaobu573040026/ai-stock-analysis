@@ -1,0 +1,11 @@
+flask>=2.3.0
+flask-cors>=4.0.0
+requests
+pandas
+numpy
+akshare
+httpx
+markdown
+# 注意：ta-lib 在 Windows 上需预编译 wheel 才能安装：
+#   pip install TA-Lib
+# 若无法安装，系统仍可运行，但 K 线页技术指标与信号功能会降级

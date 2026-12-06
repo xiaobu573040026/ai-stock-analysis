@@ -1,0 +1,50 @@
+{
+  "_comment": "AI 供应商配置示例。首次运行会自动生成 ai_config.json（本文件仅作参考/模板）。api_key 支持 'env:ENV_VAR_NAME' 写法，推荐用它而不是写明文。",
+  "providers": [
+    {
+      "id": "deepseek",
+      "name": "DeepSeek",
+      "api_type": "openai-compatible",
+      "base_url": "https://api.deepseek.com/v1",
+      "api_key": "env:DEEPSEEK_API_KEY",
+      "timeout": 60,
+      "max_retries": 3,
+      "streaming": true,
+      "temperature": 0.7,
+      "top_p": 0.9,
+      "max_tokens": 4096,
+      "enable_thinking": false,
+      "models": [
+        {
+          "id": "deepseek-chat",
+          "name": "DeepSeek Chat",
+          "enabled": true,
+          "context_length": 65536,
+          "max_tokens": 4096
+        }
+      ]
+    },
+    {
+      "id": "qwen",
+      "name": "通义千问",
+      "api_type": "openai-compatible",
+      "base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+      "api_key": "env:DASHSCOPE_API_KEY",
+      "timeout": 60,
+      "max_retries": 3,
+      "streaming": true,
+      "temperature": 0.7,
+      "top_p": 0.9,
+      "max_tokens": 4096,
+      "models": [
+        {
+          "id": "qwen-plus",
+          "name": "Qwen Plus",
+          "enabled": true,
+          "context_length": 131072,
+          "max_tokens": 4096
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>智能交易分析系统 v5.0</title>
+  <!-- 网站 Logo favicon（浏览器标签页/收藏夹图标，与页面头部 Logo 同款） -->
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+  <!-- Apple 设备书签图标（SVG 不支持时回退） -->
+  <link rel="apple-touch-icon" href="/favicon.svg" />
+  <script>
+    // ═══ Chrome 兼容（打破重建方案）═══
+    // 现象：Edge 正常、Chrome 访问 localhost 图表空白——Chrome 对 localhost 优先解析 IPv6(::1)，
+    // 部分环境（代理/防火墙/IPv6 栈异常）连接失败后不回退 IPv4 → 前端所有 /api 请求挂起 → 图表空白。
+    // 方案：页面加载早期（任何 JS 前）统一强制跳转到 127.0.0.1（IPv4 直连），彻底绕开差异。
+    (function () {
+      try {
+        var h = location.hostname
+        if (h === 'localhost' || h === '::1' || h === '[::1]') {
+          var url = location.protocol + '//127.0.0.1:' + (location.port || '8080') + location.pathname + location.search + location.hash
+          location.replace(url)
+        }
+      } catch (e) {}
+    })();
+  </script>
+</head>
+<body>
+  <div id="app"></div>
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>

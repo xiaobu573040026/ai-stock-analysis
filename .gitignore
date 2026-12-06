@@ -1,0 +1,54 @@
+# ── 运行时产物（绝不入库） ──────────────────────────────
+data/
+logs/
+frontend/dist/
+frontend/node_modules/
+node_modules/
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# ── 密钥与个人配置 ─────────────────────────────────────
+.env
+.env.*
+!.env.example
+ai_config.json
+*.pem
+*.key
+*.p12
+
+# ── 数据库与缓存（含个人自选/交易记录） ────────────────
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+data/.auth_token
+data/*.json
+stock_cache/
+pet_memory.db
+
+# ── 编辑器与系统 ───────────────────────────────────────
+.vscode/
+.idea/
+*.swp
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# ── 构建与临时文件 ─────────────────────────────────────
+*.log
+*.tmp
+*.bak
+_tmp/
+_tmp*
+_audit/
+_bak_*
+_backup_*
+_vite_temp_backup_*/
+release/
